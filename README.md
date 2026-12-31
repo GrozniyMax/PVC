@@ -7,4 +7,10 @@
 ## Реализация
 
 [Описание проекта и запуск](project/README.md).
-Снимок группы P3431. Прошивка находится в Compass_LR3_V2, клиент и тесты — в client и tests внутри project.
+В `project/Core/Src/` файл `main.c` управляет циклом измерений, `lsm9ds1.c` читает магнитометр, `oled.c` обновляет дисплей.
+
+Текстовые команды разбираются в main.c. Используйте client/compass_client.py из этой версии.
+
+## Сборка
+
+Импортируйте `project/` в STM32CubeIDE через **Existing Projects into Workspace**. Соберите проект для STM32F427VIT6 и загрузите на SDK-1.1M. В `project/Core/Inc/` находятся заголовки, в `project/Drivers/` — библиотеки STM32. [Схема стенда](docs/schematic.pdf).
