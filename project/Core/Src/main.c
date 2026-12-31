@@ -398,6 +398,11 @@ static void out_line(const char *str)
     uart_drv_write_str(str);
 }
 
+static void out_prompt(void)
+{
+	uart_drv_write_str("\r\n> ");
+}
+
 static void out_uint(uint32_t value)
 {
     char buf[11];
@@ -513,12 +518,12 @@ static void cmd_save_sequence(uint32_t period_ms)
     out_uint(period_ms);
     uart_drv_write_str(" ms");
     out_line("OK");
+    out_prompt();
 
     g_input_state = INPUT_STATE_CMD;
     cmd_clear_sequence();
 }
 
-/* Parses the period line; returns 1 on success and stores the value. */
 static uint8_t cmd_parse_period(const char *s)
 {
     uint32_t value = 0u;
@@ -585,6 +590,7 @@ static void cmd_process_line(void)
         out_line("  set <1-8>             make sequence N active");
         out_line("  set interrupts on     switch to the interrupt UART driver");
         out_line("  set interrupts off    switch to the polling UART driver");
+        out_prompt();
         return;
     }
 
@@ -613,6 +619,7 @@ static void cmd_process_line(void)
                 if ((c != 'g') && (c != 'y') && (c != 'r') && (c != 'n'))
                 {
                     out_line("Error: states are single letters g, y, r or n. Try again.");
+                    out_prompt();
                     g_input_state = INPUT_STATE_CMD;
                     return;
                 }
@@ -642,12 +649,14 @@ static void cmd_process_line(void)
         {
             uart_drv_set_mode(UART_MODE_INTERRUPT);
             out_line("OK: interrupt driver enabled");
+            out_prompt();
             return;
         }
         if (str_equal_ci(p, "interrupts off"))
         {
             uart_drv_set_mode(UART_MODE_POLLING);
             out_line("OK: polling driver enabled (USART6 interrupt disabled)");
+            out_prompt();
             return;
         }
         if ((p[0] >= '1') && (p[0] <= '8') && (p[1] == '\0'))
@@ -656,17 +665,21 @@ static void cmd_process_line(void)
             if (!g_seqs[index].defined)
             {
                 out_line("Error: this sequence is not defined yet");
+                out_prompt();
                 return;
             }
             garland_activate(index, HAL_GetTick());
             out_line("OK: sequence active");
+            out_prompt();
             return;
         }
         out_line("Error: usage - set <1-8> | set interrupts on|off");
+        out_prompt();
         return;
     }
 
     out_line("Error: unknown command. Type ? for help.");
+    out_prompt();
 }
 
 /* Command line state: accumulate printable chars, execute on Enter/CR. */
@@ -684,19 +697,20 @@ static void cmd_state_byte(uint8_t byte)
     }
     if ((byte < 0x20u) || (byte > 0x7Eu))
     {
-        return; /* ignore non-printable characters */
+    	out_prompt();
+        return;
     }
     if (g_cmd_len >= (CMD_LINE_MAX - 1u))
     {
         g_cmd_len = 0u;
         out_line("Error: command line is too long");
+        out_prompt();
         return;
     }
     g_cmd_line[g_cmd_len] = (char)byte;
     g_cmd_len++;
 }
 
-/* Sequence state: letters g/y/r/n, Enter finishes (2..8 states). */
 static void seq_state_byte(uint8_t byte)
 {
     char c = lower_char((char)byte);
@@ -710,19 +724,20 @@ static void seq_state_byte(uint8_t byte)
         else
         {
             out_line("Error: a sequence must have 2 to 8 states");
+            out_prompt();
             g_input_state = INPUT_STATE_CMD;
             cmd_clear_sequence();
         }
+        out_prompt();
         return;
     }
     if ((c == 'g') || (c == 'y') || (c == 'r') || (c == 'n'))
     {
         cmd_seq_add_letter(c);
     }
-    /* Other characters are ignored (they are still echoed) */
 }
 
-/* Period state: preset word or milliseconds, Enter finishes. */
+
 static void period_state_byte(uint8_t byte)
 {
     if ((byte == '\r') || (byte == '\n'))
@@ -737,6 +752,7 @@ static void period_state_byte(uint8_t byte)
         {
             out_line("Error: period must be fast (200), medium (500), slow (1000) or ms value 20..60000");
         }
+        out_prompt();
         return;
     }
     if ((byte < 0x20u) || (byte > 0x7Eu))
@@ -747,13 +763,13 @@ static void period_state_byte(uint8_t byte)
     {
         g_period_len = 0u;
         out_line("Error: period value is too long");
+        out_prompt();
         return;
     }
     g_period_line[g_period_len] = (char)byte;
     g_period_len++;
 }
 
-/* Routes one received (and echoed) byte according to the current state. */
 static void input_feed_byte(uint8_t byte)
 {
     switch (g_input_state)
@@ -779,6 +795,7 @@ static void print_banner(void)
                                                                     : "POLLING");
     uart_drv_write_str(" (switch: set interrupts on|off)");
     out_line("Type ? for the command list.");
+    out_prompt();
 }
 /* USER CODE END 0 */
 
