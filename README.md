@@ -5,10 +5,10 @@
 | Ветка | Работа | Материалы |
 | --- | --- | --- |
 | main | Стенд | [Учебное пособие](docs/manual.pdf) · [Электрическая схема](docs/schematic.pdf) |
-| lab1 | Гирлянда | GPIO, кнопка, четыре режима, отчёт |
-| lab2 | Программируемая гирлянда | Команды USART6, опрос и прерывания |
-| lab3 | Компас | Магнитометр, OLED, графический клиент Python |
-| lab4 | Компас на FreeRTOS | Два отчёта, исходники отсутствуют |
+| [lab1](https://github.com/GrozniyMax/PVC/tree/lab1/project) | Гирлянда | GPIO, кнопка, четыре режима, отчёт |
+| [lab2](https://github.com/GrozniyMax/PVC/tree/lab2/project) | Программируемая гирлянда | Команды USART6, опрос и прерывания |
+| [lab3](https://github.com/GrozniyMax/PVC/tree/lab3/project) | Компас | Магнитометр, OLED, графический клиент Python |
+| lab4 | Компас на FreeRTOS | [Прошивка](https://github.com/GrozniyMax/PVC/tree/lab4/project/Core/Src), [клиент Python](https://github.com/GrozniyMax/PVC/tree/lab4/project/client), два отчёта |
 
 ## Отчёты в PDF
 
@@ -21,11 +21,11 @@
 
 Выполните `git switch lab3`, подставив нужную ветку. В корне каждой ветки есть README с заданием и описанием файлов. Формулировки заданий восстановлены по программам и отчётам. Общие PDF остаются в `docs/`. Для возврата выполните `git switch main`.
 
-В ветках lab1–lab3 импортируйте каталог `project/` в STM32CubeIDE как существующий проект и соберите его через **Project → Build Project**. Рабочую область IDE создайте вне репозитория.
+В ветках lab1–lab4 импортируйте каталог `project/` в STM32CubeIDE как существующий проект и соберите его через **Project → Build Project**. Рабочую область IDE создайте вне репозитория. В [ЛР4](https://github.com/GrozniyMax/PVC/tree/lab4) собирайте проект без регенерации из lab3.ioc, чтобы сохранить настройки FreeRTOS.
 
 ## Версии
 
-Концы веток соответствуют рабочим папкам Lab1, Lab2 и Lab3. Для просмотра другой версии без переключения используйте, например, `git show lab3-text:project/README.md`.
+Концы веток соответствуют рабочим папкам Lab1, Lab2, Lab3 и Lab4_Compass. Для просмотра другой версии без переключения используйте, например, `git show lab3-text:project/README.md`.
 
 | Тег | Источник и отличия |
 | --- | --- |
