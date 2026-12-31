@@ -192,7 +192,12 @@ class Connection(threading.Thread):
         try:
             self.ser = serial.Serial(self.port_name, BAUDRATE, timeout=0.05)
         except Exception as exc:
-            self._emit("port_error", text=str(exc))
+            if "Отказано" in str(exc) or "PermissionError" in str(exc) or "(5," in str(exc):
+                self._emit("port_error", text="port is held by another program - "
+                           "close PuTTY/other terminals (check Task Manager for "
+                           "putty.exe) and replug the stand USB")
+            else:
+                self._emit("port_error", text=str(exc))
             return
         self._emit("port_open")
         try:
@@ -202,7 +207,13 @@ class Connection(threading.Thread):
                     for frame_type, payload in self.parser.feed(data):
                         self.handle_frame(frame_type, payload)
         except Exception as exc:
-            self._emit("error", text="RX failed: %s" % exc)
+            text = str(exc)
+            if "Отказано" in text or "PermissionError" in text or "(5," in text:
+                self._emit("error", text="port was taken by another program or the "
+                           "stand re-enumerated - press Disconnect, make sure PuTTY "
+                           "and other terminals are closed, then Connect again")
+            else:
+                self._emit("error", text="RX failed: %s" % exc)
         finally:
             self.ser.close()
             self.ser = None

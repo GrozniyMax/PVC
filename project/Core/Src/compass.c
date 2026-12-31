@@ -175,40 +175,40 @@ void compass_render(const CompassModel *m, int32_t frame_counter, int32_t fps)
 
     if (m->sensor_ok && m->initialized)
     {
-        oled_draw_str(text_x, 0u, "X:", OLED_WHITE);
+        oled_draw_str(text_x, 0u, "X:", White);
         (void)fmt_int(line, m->mg[0]);
-        oled_draw_str((uint16_t)(text_x + 14u), 0u, line, OLED_WHITE);
+        oled_draw_str((uint16_t)(text_x + 14u), 0u, line, White);
 
-        oled_draw_str(text_x, 10u, "Y:", OLED_WHITE);
+        oled_draw_str(text_x, 10u, "Y:", White);
         (void)fmt_int(line, m->mg[1]);
-        oled_draw_str((uint16_t)(text_x + 14u), 10u, line, OLED_WHITE);
+        oled_draw_str((uint16_t)(text_x + 14u), 10u, line, White);
 
-        oled_draw_str(text_x, 20u, "Z:", OLED_WHITE);
+        oled_draw_str(text_x, 20u, "Z:", White);
         (void)fmt_int(line, m->mg[2]);
-        oled_draw_str((uint16_t)(text_x + 14u), 20u, line, OLED_WHITE);
+        oled_draw_str((uint16_t)(text_x + 14u), 20u, line, White);
 
-        oled_draw_str(text_x, 30u, "H:", OLED_WHITE);
+        oled_draw_str(text_x, 30u, "H:", White);
         (void)fmt_int(line, (int32_t)(m->heading_deg10 / 10u));
-        oled_draw_str((uint16_t)(text_x + 14u), 30u, line, OLED_WHITE);
+        oled_draw_str((uint16_t)(text_x + 14u), 30u, line, White);
     }
     else
     {
-        oled_draw_str(text_x, 10u, "MAGNETOMETER", OLED_WHITE);
-        oled_draw_str(text_x, 20u, "NOT FOUND", OLED_WHITE);
+        oled_draw_str(text_x, 10u, "MAGNETOMETER", White);
+        oled_draw_str(text_x, 20u, "NOT FOUND", White);
     }
 
-    oled_draw_str(text_x, 40u, "SCALE %:", OLED_WHITE);
+    oled_draw_str(text_x, 40u, "SCALE %:", White);
     {
         uint16_t x = text_x;
 
         (void)fmt_int(line, m->scale_pct[0]);
-        x = (uint16_t)(x + oled_draw_str(x, 50u, line, OLED_WHITE));
-        x = (uint16_t)(x + oled_draw_str(x, 50u, "/", OLED_WHITE));
+        x = (uint16_t)(x + oled_draw_str(x, 50u, line, White));
+        x = (uint16_t)(x + oled_draw_str(x, 50u, "/", White));
         (void)fmt_int(line, m->scale_pct[1]);
-        x = (uint16_t)(x + oled_draw_str(x, 50u, line, OLED_WHITE));
-        x = (uint16_t)(x + oled_draw_str(x, 50u, "/", OLED_WHITE));
+        x = (uint16_t)(x + oled_draw_str(x, 50u, line, White));
+        x = (uint16_t)(x + oled_draw_str(x, 50u, "/", White));
         (void)fmt_int(line, m->scale_pct[2]);
-        (void)oled_draw_str(x, 50u, line, OLED_WHITE);
+        (void)oled_draw_str(x, 50u, line, White);
     }
 
     /* Compass dial */
@@ -218,9 +218,9 @@ void compass_render(const CompassModel *m, int32_t frame_counter, int32_t fps)
         const int16_t r_dial = 20;
         const int16_t r_arrow = 18;
 
-        oled_draw_circle(cx, cy, r_dial, OLED_WHITE);
+        oled_draw_circle(cx, cy, r_dial, White);
         /* center dot */
-        oled_draw_pixel((uint16_t)cx, (uint16_t)cy, OLED_WHITE);
+        oled_draw_pixel((uint16_t)cx, (uint16_t)cy, White);
 
         if (m->sensor_ok && m->initialized)
         {
@@ -237,7 +237,7 @@ void compass_render(const CompassModel *m, int32_t frame_counter, int32_t fps)
                 int16_t ax;
                 int16_t ay;
 
-                oled_draw_line(cx, cy, tip_x, tip_y, OLED_WHITE);
+                oled_draw_line(cx, cy, tip_x, tip_y, White);
 
                 /* Arrow head: two short lines at ~150 degrees */
                 {
@@ -248,10 +248,10 @@ void compass_render(const CompassModel *m, int32_t frame_counter, int32_t fps)
 
                     ax = (int16_t)(tip_x + cosf(a1) * hl);
                     ay = (int16_t)(tip_y - sinf(a1) * hl);
-                    oled_draw_line(tip_x, tip_y, ax, ay, OLED_WHITE);
+                    oled_draw_line(tip_x, tip_y, ax, ay, White);
                     ax = (int16_t)(tip_x + cosf(a2) * hl);
                     ay = (int16_t)(tip_y - sinf(a2) * hl);
-                    oled_draw_line(tip_x, tip_y, ax, ay, OLED_WHITE);
+                    oled_draw_line(tip_x, tip_y, ax, ay, White);
                 }
             }
         }
@@ -261,8 +261,8 @@ void compass_render(const CompassModel *m, int32_t frame_counter, int32_t fps)
     if ((frame_counter >= 0) && (frame_counter <= 99))
     {
         (void)snprintf(line, sizeof(line), "F%02lu", (unsigned long)frame_counter);
-        oled_draw_str(85u, 0u, line, OLED_WHITE);
+        oled_draw_str(85u, 0u, line, White);
         (void)snprintf(line, sizeof(line), "%lu", (unsigned long)fps);
-        oled_draw_str(112u, 0u, line, OLED_WHITE);
+        oled_draw_str(112u, 0u, line, White);
     }
 }

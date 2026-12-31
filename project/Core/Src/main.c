@@ -74,6 +74,7 @@ typedef enum
 static CompassModel g_compass;
 static ProtocolRx g_rx;
 static ProtocolFrame g_frame;
+static uint8_t g_display_ok;   /* 1 = OLED initialized and being used     */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -83,8 +84,15 @@ static void led_init(void);
 static void led_set(uint8_t led, uint8_t on);
 
 static void send_frame(uint8_t type, const uint8_t *payload, uint8_t len);
+static void send_text(const char *text);
 static void send_data_frame(void);
 static void handle_frame(const ProtocolFrame *frame);
+
+static void i2c1_bus_unstick(void);
+static void i2c_bus_report(void);
+static void mag_scan_report(void);
+static void probe_uart1_init(void);
+static void probe_uart1_puts(const char *str);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -136,6 +144,168 @@ static void send_frame(uint8_t type, const uint8_t *payload, uint8_t len)
     uint16_t total = protocol_frame(type, payload, len, buf);
 
     (void)uart_drv_write(buf, total);
+}
+
+static void send_text(const char *text)
+{
+    send_frame(PROTOCOL_TYPE_TEXT, (const uint8_t *)text,
+               (uint8_t)strlen(text));
+}
+
+/*
+ * The second UART of the stand (USART1, PA9/PA10) is initialized here in
+ * bare-metal style (38400 8-N-1, APB2 = 90 MHz, BRR = 90 MHz / 38400
+ * rounded to the ST fractional format). It serves only the liveness
+ * probe: some SDK-1.1M CPU module revisions route USART1, not USART6, to
+ * the DBG USB cable.
+ */
+static void probe_uart1_init(void)
+{
+    GPIO_InitTypeDef gpio = {0};
+
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_USART1_CLK_ENABLE();
+    gpio.Pin = GPIO_PIN_9 | GPIO_PIN_10;
+    gpio.Mode = GPIO_MODE_AF_PP;
+    gpio.Pull = GPIO_PULLUP;
+    gpio.Speed = GPIO_SPEED_FREQ_HIGH;
+    gpio.Alternate = GPIO_AF7_USART1;
+    HAL_GPIO_Init(GPIOA, &gpio);
+
+    USART1->BRR = 0x927Cu;  /* 90 MHz / 38400 = 2343.75: mantissa 2343, frac 12 */
+    USART1->CR1 = USART_CR1_UE | USART_CR1_TE;
+}
+
+static void probe_uart1_puts(const char *str)
+{
+    while (*str != '\0')
+    {
+        uint32_t guard = 500000u;
+
+        while (((USART1->SR & USART_SR_TXE) == 0u) && (--guard != 0u))
+        {
+        }
+        USART1->DR = (uint8_t)*str++;
+    }
+}
+
+/*
+ * Recovers a stuck I2C bus: if the previous session was interrupted in the
+ * middle of a transaction, a slave can keep SDA low forever and every
+ * transfer would fail with a timeout. Nine manual SCL pulses with SDA
+ * released (plus a STOP condition) reset every slave state machine.
+ * The pins are reconfigured to the I2C alternate function afterwards by
+ * HAL_I2C_MspInit().
+ */
+static void i2c1_bus_unstick(void)
+{
+    GPIO_InitTypeDef cfg = {0};
+    volatile uint32_t d;
+
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    /* SCL - open drain output, manually driven */
+    cfg.Pin = GPIO_PIN_8;
+    cfg.Mode = GPIO_MODE_OUTPUT_OD;
+    cfg.Pull = GPIO_PULLUP;
+    cfg.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &cfg);
+    /* SDA - released, only pulled up */
+    cfg.Pin = GPIO_PIN_9;
+    cfg.Mode = GPIO_MODE_INPUT;
+    cfg.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(GPIOB, &cfg);
+
+    for (uint8_t i = 0u; i < 9u; i++)
+    {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_RESET);
+        for (d = 0; d < 500u; d++)
+        {
+        }
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_SET);
+        for (d = 0; d < 500u; d++)
+        {
+        }
+    }
+    /* STOP: SDA low while SCL is high, then SDA high */
+    cfg.Pin = GPIO_PIN_9;
+    cfg.Mode = GPIO_MODE_OUTPUT_OD;
+    HAL_GPIO_Init(GPIOB, &cfg);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_RESET);
+    for (d = 0; d < 500u; d++)
+    {
+    }
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_SET);
+    for (d = 0; d < 500u; d++)
+    {
+    }
+}
+
+/*
+ * Reports which addresses of the LSM9DS1 answer on the bus: the
+ * magnetometer (0x3C/0x3E - both SA1 wiring options) and the
+ * accelerometer/gyroscope part of the same chip (0x6A/0x6B), plus the
+ * display and the expander for reference. Called when the magnetometer
+ * was not found: "ACC=NO, MAG=NO" means the module is absent or dead,
+ * "ACC=OK, MAG=NO" points at the magnetometer interface specifically.
+ */
+static void mag_scan_report(void)
+{
+    static const uint8_t addrs[6] =
+    {
+        0x3Cu, 0x3Eu, /* LSM9DS1 magnetometer, both SA1 options   */
+        0x6Au, 0x6Bu, /* LSM9DS1 accelerometer/gyroscope          */
+        0x78u,        /* SSD1306 display, reference               */
+        0xE0u         /* PCA9538 expander, reference              */
+    };
+    static const char *const names[6] =
+    {
+        "MAG1", "MAG2", "ACC1", "ACC2", "OLED", "EXP"
+    };
+    char msg[96];
+    uint8_t i;
+
+    strcpy(msg, "LSM scan:");
+    for (i = 0u; i < 6u; i++)
+    {
+        HAL_StatusTypeDef st = HAL_I2C_IsDeviceReady(&hi2c1, addrs[i], 2u, 50u);
+        strcat(msg, " ");
+        strcat(msg, names[i]);
+        strcat(msg, (st == HAL_OK) ? "=OK" : "=NO");
+    }
+    send_text(msg);
+}
+
+/*
+ * Scans the known I2C devices and reports which of them answer. Called
+ * when the display initialization failed: it distinguishes a completely
+ * dead bus from a single missing device. The report goes to the PC client
+ * as a TEXT frame (it is also stored in the client log file).
+ */
+static void i2c_bus_report(void)
+{
+    static const uint8_t addrs[4] =
+    {
+        0xE0u, /* PCA9538 (display reset) */
+        0x78u, /* SSD1306 display controller */
+        0x3Cu, /* LSM9DS1 magnetometer, address 1 */
+        0x3Eu  /* LSM9DS1 magnetometer, address 2 */
+    };
+    static const char *const names[4] =
+    {
+        "EXP", "OLED", "MAG1", "MAG2"
+    };
+    char msg[80];
+    uint8_t i;
+
+    strcpy(msg, "I2C scan:");
+    for (i = 0u; i < 4u; i++)
+    {
+        HAL_StatusTypeDef st = HAL_I2C_IsDeviceReady(&hi2c1, addrs[i], 2u, 50u);
+        strcat(msg, " ");
+        strcat(msg, names[i]);
+        strcat(msg, (st == HAL_OK) ? "=OK" : "=NO");
+    }
+    send_text(msg);
 }
 
 /* Sends one periodic DATA frame with the current compass state. */
@@ -237,10 +407,18 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_USART6_UART_Init();
-  MX_I2C1_Init();
 
   /* USER CODE BEGIN 2 */
+  /* Recover a possibly stuck I2C bus before enabling the controller */
+  i2c1_bus_unstick();
+  MX_I2C1_Init();
+
   led_init();
+
+  /* UART first: even if the display is dead, the diagnostic report must
+   * reach the PC client */
+  uart_drv_init(UART_MODE_INTERRUPT);
+  probe_uart1_init();
 
   /*
    * Display: hardware reset through PCA9538 (I2C address 0xE0) and
@@ -249,13 +427,42 @@ int main(void)
    * the whole program uses polling I2C, so bus access conflicts between
    * the display and the magnetometer are impossible.
    */
-  if (!oled_init())
+  g_display_ok = oled_init();
+  if (!g_display_ok)
   {
-      /* No display - light the red LED and stop */
-      led_set(LED_RED, 1u);
-      Error_Handler();
+      /* Second attempt after a short pause: a transient bus glitch is
+       * possible right after power-on */
+      HAL_Delay(20);
+      g_display_ok = oled_init();
   }
-  led_set(LED_RED, 0u);
+  if (!g_display_ok)
+  {
+      /* Last resort: fall back to 100 kHz. A long ribbon cable of the
+       * constructor stand often has no timing margin at 400 kHz; the
+       * slower bus is much more tolerant (the screen update then takes
+       * about 90 ms per frame - slower, but working). */
+      HAL_I2C_DeInit(&hi2c1);
+      hi2c1.Init.ClockSpeed = 100000;
+      if (HAL_I2C_Init(&hi2c1) == HAL_OK)
+      {
+          g_display_ok = oled_init();
+      }
+  }
+  if (!g_display_ok)
+  {
+      /* The display did not answer: light the red LED, report the bus
+       * state to the PC client and keep running without the screen (the
+       * compass data and the client program stay fully functional) */
+      led_set(LED_RED, 1u);
+      i2c_bus_report();
+      send_text("ERROR: OLED init failed - running without display");
+  }
+  else
+  {
+      led_set(LED_RED, 0u);
+  }
+
+  send_text(g_display_ok ? "OLED: init OK" : "OLED: init FAILED");
 
   /* Magnetometer */
   compass_init(&g_compass);
@@ -263,21 +470,29 @@ int main(void)
   {
       compass_set_sensor_fail(&g_compass);
       led_set(LED_YELLOW, 1u); /* the compass UI keeps running without data */
+      mag_scan_report();
+      send_text("ERROR: LSM9DS1 not found - check the sensor module");
+  }
+  else
+  {
+      send_text("LSM9DS1: found");
   }
 
   /* UART: interrupt driver with FIFO buffering, as in Lab work 2 */
-  uart_drv_init(UART_MODE_INTERRUPT);
   protocol_rx_init(&g_rx);
 
   {
       const char *banner = "SDK-1.1M Lab3 v2 Compass ready";
-      send_frame(PROTOCOL_TYPE_TEXT, (const uint8_t *)banner,
-                 (uint8_t)strlen(banner));
+      send_text(banner);
   }
 
-  /* First screen image */
+  /* First screen image with the build version marker (top right) */
   compass_render(&g_compass, -1, -1);
-  oled_flush();
+  oled_draw_str(113u, 0u, "V3", White);
+  if (g_display_ok)
+  {
+      oled_flush();
+  }
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -285,7 +500,9 @@ int main(void)
   uint32_t now = HAL_GetTick();
   uint32_t last_display = now;
   uint32_t last_tx = now;
+  uint32_t last_probe = now;
   uint8_t heartbeat = 0u;
+  uint16_t heartbeat_div = 0u;
 
   while (1)
   {
@@ -326,11 +543,21 @@ int main(void)
         }
 
         compass_render(&g_compass, -1, -1);
-        oled_flush();
+        oled_draw_str(113u, 0u, "V3", White); /* build version marker */
+        if (g_display_ok)
+        {
+            oled_flush();
+        }
 
-        /* Green LED: heartbeat of the display pipeline */
-        heartbeat = (uint8_t)!heartbeat;
-        led_set(LED_GREEN, heartbeat);
+        /* Green LED: heartbeat of the main loop, one full blink per
+         * 500 ms so that "the firmware is running" is clearly visible */
+        heartbeat_div++;
+        if (heartbeat_div >= 10u)
+        {
+            heartbeat_div = 0u;
+            heartbeat = (uint8_t)!heartbeat;
+            led_set(LED_GREEN, heartbeat);
+        }
     }
 
     /* 3. Periodic DATA frame to the client program (10 Hz) */
@@ -338,6 +565,18 @@ int main(void)
     {
         last_tx = now;
         send_data_frame();
+    }
+
+    /* 4. Liveness probe, once per 2 s: the same line goes out through
+     * BOTH UARTs of the stand (USART6 PC6/PC7 through the normal driver
+     * and USART1 PA9/PA10 by direct register access). Different board
+     * revisions route a different UART to the DBG USB cable - this probe
+     * shows in a plain terminal which one it is. */
+    if ((now - last_probe) >= 2000u)
+    {
+        last_probe = now;
+        uart_drv_write_str("\r\n[USART6 PC6/PC7 alive]\r\n");
+        probe_uart1_puts("[USART1 PA9/PA10 alive]\r\n");
     }
     /* USER CODE END 3 */
   }

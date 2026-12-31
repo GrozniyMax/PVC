@@ -1,188 +1,235 @@
-/**
-  ******************************************************************************
-  * @file    oled.c
-  * @brief   SSD1306BZ OLED display driver for SDK-1.1M. See oled.h.
-  ******************************************************************************
-  */
 #include "oled.h"
-#include "font7x10.h"
 #include "i2c.h"
 
-#include <string.h>
+static uint8_t OLED_Buffer[1024];
 
-/* ---------------- Private types and variables ----------------------------- */
+static OLED_t OLED;
 
-/* Full copy of the GDDRAM: 8 pages x 128 columns, one byte = 8 vertical
- * pixels of a column (bit 0 = topmost row of the page). */
-static uint8_t g_frame[OLED_WIDTH * OLED_HEIGHT / 8u];
 
-/* I2C transaction timeout (ms). A full buffer flush takes ~24 ms. */
-#define OLED_I2C_TIMEOUT_MS 300u
-
-/* ---------------- I2C helpers ---------------------------------------------- */
-
-/* Writes one command byte to the controller (control byte 0x00). */
-static void oled_write_command(uint8_t cmd)
-{
-    (void)HAL_I2C_Mem_Write(&hi2c1, OLED_I2C_ADDR, 0x00u,
-                            I2C_MEMADD_SIZE_8BIT, &cmd, 1u, OLED_I2C_TIMEOUT_MS);
+static void oled_WriteCommand(uint8_t command) {
+	HAL_I2C_Mem_Write(&hi2c1,OLED_I2C_ADDR,0x00,1,&command,1,10);
 }
 
-/* Writes one command byte with a single parameter byte. */
-static void oled_write_command_arg(uint8_t cmd, uint8_t arg)
-{
-    uint8_t pair[2];
-    pair[0] = cmd;
-    pair[1] = arg;
-    (void)HAL_I2C_Mem_Write(&hi2c1, OLED_I2C_ADDR, 0x00u,
-                            I2C_MEMADD_SIZE_8BIT, pair, 2u, OLED_I2C_TIMEOUT_MS);
+
+uint8_t oled_Init(void) {
+	HAL_Delay(100);
+
+	oled_WriteCommand(0xAE);
+	oled_WriteCommand(0x20);
+	oled_WriteCommand(0x10);
+	oled_WriteCommand(0xB0);
+	oled_WriteCommand(0xC8);
+	oled_WriteCommand(0x00);
+	oled_WriteCommand(0x10);
+	oled_WriteCommand(0x40);
+	oled_WriteCommand(0x81);
+	oled_WriteCommand(0xFF);
+	oled_WriteCommand(0xA1);
+	oled_WriteCommand(0xA6);
+	oled_WriteCommand(0xA8);
+	oled_WriteCommand(0x3F);
+	oled_WriteCommand(0xA4);
+	oled_WriteCommand(0xD3);
+	oled_WriteCommand(0x00);
+	oled_WriteCommand(0xD5);
+	oled_WriteCommand(0xF0);
+	oled_WriteCommand(0xD9);
+	oled_WriteCommand(0x22);
+	oled_WriteCommand(0xDA);
+	oled_WriteCommand(0x12);
+	oled_WriteCommand(0xDB);
+	oled_WriteCommand(0x20);
+	oled_WriteCommand(0x8D);
+	oled_WriteCommand(0x14);
+	oled_WriteCommand(0xAF);
+
+	oled_Fill(Black);
+
+	oled_UpdateScreen();
+
+	OLED.CurrentX = 0;
+	OLED.CurrentY = 0;
+
+	OLED.Initialized = 1;
+
+	return 1;
 }
 
-/* Writes one command byte with two parameter bytes (single transaction:
- * the parameters of a command must follow it inside the same word). */
-static void oled_write_command_arg2(uint8_t cmd, uint8_t arg1, uint8_t arg2)
-{
-    uint8_t triple[3];
-    triple[0] = cmd;
-    triple[1] = arg1;
-    triple[2] = arg2;
-    (void)HAL_I2C_Mem_Write(&hi2c1, OLED_I2C_ADDR, 0x00u,
-                            I2C_MEMADD_SIZE_8BIT, triple, 3u, OLED_I2C_TIMEOUT_MS);
+void oled_Fill(OLED_COLOR color) {
+	uint32_t i;
+
+	for(i = 0; i < sizeof(OLED_Buffer); i++) {
+		OLED_Buffer[i] = (color == Black) ? 0x00 : 0xFF;
+	}
 }
 
-/* ---------------- Hardware reset and initialization ------------------------ */
+
+void oled_UpdateScreen(void) {
+	uint8_t i;
+
+	for (i = 0; i < 8; i++) {
+		oled_WriteCommand(0xB0 + i);
+		oled_WriteCommand(0x00);
+		oled_WriteCommand(0x10);
+
+		HAL_I2C_Mem_Write(&hi2c1,OLED_I2C_ADDR,0x40,1,&OLED_Buffer[OLED_WIDTH * i],OLED_WIDTH,25);
+	}
+}
+
+void oled_DrawPixel(uint8_t x, uint8_t y, OLED_COLOR color) {
+	if (x >= OLED_WIDTH || y >= OLED_HEIGHT) {
+		return;
+	}
+
+	if (OLED.Inverted) {
+		color = (OLED_COLOR)!color;
+	}
+
+	if (color == White) {
+		OLED_Buffer[x + (y / 8) * OLED_WIDTH] |= 1 << (y % 8);
+	} else {
+		OLED_Buffer[x + (y / 8) * OLED_WIDTH] &= ~(1 << (y % 8));
+	}
+}
+
+void oled_DrawHLine(uint8_t x1, uint8_t x2, uint8_t y, OLED_COLOR color) {
+	for(int i = x1; i <= x2; i++) {
+		oled_DrawPixel(i, y, color);
+	}
+}
+void oled_DrawVLine(uint8_t y1, uint8_t y2, uint8_t x, OLED_COLOR color) {
+	for(int i = y1; i <= y2; i++) {
+		oled_DrawPixel(x, i, color);
+	}
+}
+void oled_DrawSquare(uint8_t x1, uint8_t x2, uint8_t y1, uint8_t y2, OLED_COLOR color) {
+	oled_DrawHLine(x1, x2, y1, color);
+	oled_DrawHLine(x1, x2, y2, color);
+	oled_DrawVLine(y1, y2, x1, color);
+	oled_DrawVLine(y1, y2, x2, color);
+}
+char oled_WriteChar(char ch, FontDef Font, OLED_COLOR color) {
+	uint32_t i, b, j;
+
+	if (OLED_WIDTH <= (OLED.CurrentX + Font.FontWidth) ||
+			OLED_HEIGHT <= (OLED.CurrentY + Font.FontHeight)) {
+		return 0;
+	}
+
+	for (i = 0; i < Font.FontHeight; i++) {
+		b = Font.data[(ch - 32) * Font.FontHeight + i];
+		for (j = 0; j < Font.FontWidth; j++) {
+			if ((b << j) & 0x8000) {
+				oled_DrawPixel(OLED.CurrentX + j, (OLED.CurrentY + i), (OLED_COLOR) color);
+			} else {
+				oled_DrawPixel(OLED.CurrentX + j, (OLED.CurrentY + i), (OLED_COLOR)!color);
+			}
+		}
+	}
+
+	OLED.CurrentX += Font.FontWidth;
+
+	return ch;
+}
+
+char oled_WriteString(char* str, FontDef Font, OLED_COLOR color) {
+	while (*str) {
+		if (oled_WriteChar(*str, Font, color) != *str) {
+			return *str;
+		}
+		str++;
+	}
+	return *str;
+}
+
+void oled_SetCursor(uint8_t x, uint8_t y) {
+	OLED.CurrentX = x;
+	OLED.CurrentY = y;
+}
+
+void oled_DrawBitmap(uint8_t* bmp, uint8_t x, uint8_t y, uint8_t width, uint8_t height) {
+	for (int h = 0; h < height; h++) {
+		for (int w = 0; w < width; w++) {
+			oled_DrawPixel(w+x, h+y, bmp[w+h*width]);
+		}
+	}
+}
+
+
+/* ============================================================================
+ * Compatibility wrappers
+ *
+ * The rest of the program (compass.c, main.c, freertos.c) uses the same
+ * display API as the other lab projects; these wrappers map it onto the
+ * original vendor driver above without changing a single line of it.
+ * ==========================================================================*/
+#include <stdbool.h>
+
+/* PCA9538 expander (address 0xE0) holding the module reset line on P0 */
+#define OLED_RESET_EXP_ADDR 0xE0u
 
 /*
- * The display reset line is driven by the lowest pin (P0) of the PCA9538
- * expander at address 0xE0 (see the manual, section "Display module").
- * Sequence: set "1", pulse low for at least 1 us, pause ~1 ms.
+ * Hardware reset of the module through the PCA9538 expander, as described
+ * in the manual ("Display module" section): set "1", low pulse >= 1 us,
+ * pause ~1 ms. Best effort: the original vendor driver does not perform
+ * this reset, so an expander failure must not block the proven
+ * initialization path.
  */
-static bool oled_hw_reset(void)
+static void oled_hw_reset(void)
 {
-    /* Register numbers of the PCA9538: 0x01 - output port, 0x03 - config */
-    const uint8_t reg_out = 0x01u;
-    const uint8_t reg_cfg = 0x03u;
-    uint8_t cfg = (uint8_t)~OLED_RESET_EXP_PIN; /* P0 - output, rest - input */
+    const uint8_t reg_cfg = 0x03u; /* PCA9538 configuration register   */
+    const uint8_t reg_out = 0x01u; /* PCA9538 output port register     */
+    uint8_t cfg = (uint8_t)~0x01u; /* P0 - output, the rest - inputs   */
     uint8_t val;
 
     if (HAL_I2C_Mem_Write(&hi2c1, OLED_RESET_EXP_ADDR, reg_cfg,
-                          I2C_MEMADD_SIZE_8BIT, &cfg, 1u,
-                          OLED_I2C_TIMEOUT_MS) != HAL_OK)
+                          I2C_MEMADD_SIZE_8BIT, &cfg, 1u, 100u) != HAL_OK)
     {
-        return false;
+        return;
     }
-
-    val = OLED_RESET_EXP_PIN; /* P0 = "1" */
-    if (HAL_I2C_Mem_Write(&hi2c1, OLED_RESET_EXP_ADDR, reg_out,
-                          I2C_MEMADD_SIZE_8BIT, &val, 1u,
-                          OLED_I2C_TIMEOUT_MS) != HAL_OK)
-    {
-        return false;
-    }
-
-    /* Pulse low: hold "0" for ~1 ms (the pulse must be at least 1 us) */
-    val = 0x00u;
-    if (HAL_I2C_Mem_Write(&hi2c1, OLED_RESET_EXP_ADDR, reg_out,
-                          I2C_MEMADD_SIZE_8BIT, &val, 1u,
-                          OLED_I2C_TIMEOUT_MS) != HAL_OK)
-    {
-        return false;
-    }
+    val = 0x01u; /* P0 = "1" */
+    (void)HAL_I2C_Mem_Write(&hi2c1, OLED_RESET_EXP_ADDR, reg_out,
+                            I2C_MEMADD_SIZE_8BIT, &val, 1u, 100u);
+    val = 0x00u; /* low pulse, ~1 ms (the pulse must be >= 1 us) */
+    (void)HAL_I2C_Mem_Write(&hi2c1, OLED_RESET_EXP_ADDR, reg_out,
+                            I2C_MEMADD_SIZE_8BIT, &val, 1u, 100u);
     HAL_Delay(1);
-
-    /* Back to "1", pause ~1 ms before the controller initialization */
-    val = OLED_RESET_EXP_PIN;
-    if (HAL_I2C_Mem_Write(&hi2c1, OLED_RESET_EXP_ADDR, reg_out,
-                          I2C_MEMADD_SIZE_8BIT, &val, 1u,
-                          OLED_I2C_TIMEOUT_MS) != HAL_OK)
-    {
-        return false;
-    }
+    val = 0x01u; /* back to "1", pause ~1 ms before initialization */
+    (void)HAL_I2C_Mem_Write(&hi2c1, OLED_RESET_EXP_ADDR, reg_out,
+                            I2C_MEMADD_SIZE_8BIT, &val, 1u, 100u);
     HAL_Delay(1);
-    return true;
 }
 
+/* Same call sequence as in the other labs of this project. The controller
+ * presence on the bus is probed first: the vendor oled_Init() ignores I2C
+ * statuses, so without this check a dead display would look "OK". */
 bool oled_init(void)
 {
-    if (!oled_hw_reset())
+    if (HAL_I2C_IsDeviceReady(&hi2c1, OLED_I2C_ADDR, 2u, 100u) != HAL_OK)
     {
         return false;
     }
-
-    /* Initialization sequence from the manual, Table 3 */
-    oled_write_command(0xAE);             /* display off                       */
-    oled_write_command_arg(0x20, 0x00);   /* memory addressing: horizontal     */
-    oled_write_command(0xC8);             /* COM scan direction: remapped      */
-    oled_write_command(0x40);             /* display start line: 0             */
-    oled_write_command_arg(0x81, 0xFF);   /* contrast: 255                     */
-    oled_write_command(0xA1);             /* SEG remap: SEG0 = column 127      */
-    oled_write_command(0xA6);             /* normal (not inverted) colors      */
-    oled_write_command_arg(0xA8, 0x3F);   /* multiplexer ratio: 64             */
-    oled_write_command(0xA4);             /* display follows the GDDRAM        */
-    oled_write_command_arg(0xD3, 0x00);   /* display offset: 0                 */
-    oled_write_command_arg(0xD5, 0xF0);   /* clock: divide ratio 1, Fosc 15    */
-    oled_write_command_arg(0xD9, 0x22);   /* precharge: phase1 2, phase2 2     */
-    oled_write_command_arg(0xDA, 0x12);   /* COM pins configuration            */
-    oled_write_command_arg(0xDB, 0x20);   /* VCOMH deselect ~0.77 x Vcc        */
-    oled_write_command_arg(0x8D, 0x14);   /* charge pump on                    */
-
-    /* Reset the GDDRAM write pointers to (0,0) - Table 4 of the manual */
-    oled_write_command_arg2(0x21, 0x00, 0x7F); /* column window: 0..127       */
-    oled_write_command_arg2(0x22, 0x00, 0x07); /* page window: 0..7           */
-
-    oled_write_command(0xAF);             /* display on                        */
-
-    oled_clear();
-    oled_flush();
+    oled_hw_reset();
+    (void)oled_Init();
     return true;
-}
-
-/* ---------------- Frame buffer primitives ---------------------------------- */
-
-void oled_fill(uint8_t color)
-{
-    memset(g_frame, (color != OLED_BLACK) ? 0xFFu : 0x00u, sizeof(g_frame));
 }
 
 void oled_clear(void)
 {
-    oled_fill(OLED_BLACK);
+    oled_Fill(Black);
+}
+
+void oled_flush(void)
+{
+    oled_UpdateScreen();
 }
 
 void oled_draw_pixel(uint16_t x, uint16_t y, uint8_t color)
 {
-    if ((x >= OLED_WIDTH) || (y >= OLED_HEIGHT))
-    {
-        return;
-    }
-    if (color != OLED_BLACK)
-    {
-        g_frame[x + (y / 8u) * OLED_WIDTH] |= (uint8_t)(1u << (y & 7u));
-    }
-    else
-    {
-        g_frame[x + (y / 8u) * OLED_WIDTH] &= (uint8_t)~(1u << (y & 7u));
-    }
+    oled_DrawPixel((uint8_t)x, (uint8_t)y, (OLED_COLOR)color);
 }
 
-void oled_draw_hline(uint16_t x1, uint16_t x2, uint16_t y, uint8_t color)
-{
-    uint16_t x;
-    for (x = x1; x <= x2; x++)
-    {
-        oled_draw_pixel(x, y, color);
-    }
-}
-
-void oled_draw_vline(uint16_t x, uint16_t y1, uint16_t y2, uint8_t color)
-{
-    uint16_t y;
-    for (y = y1; y <= y2; y++)
-    {
-        oled_draw_pixel(x, y, color);
-    }
-}
-
+/* Generic line (Bresenham); the vendor driver has only H/V lines */
 void oled_draw_line(int16_t x1, int16_t y1, int16_t x2, int16_t y2,
                     uint8_t color)
 {
@@ -194,7 +241,7 @@ void oled_draw_line(int16_t x1, int16_t y1, int16_t x2, int16_t y2,
 
     for (;;)
     {
-        oled_draw_pixel((uint16_t)x1, (uint16_t)y1, color);
+        oled_DrawPixel((uint8_t)x1, (uint8_t)y1, (OLED_COLOR)color);
         if ((x1 == x2) && (y1 == y2))
         {
             break;
@@ -215,6 +262,7 @@ void oled_draw_line(int16_t x1, int16_t y1, int16_t x2, int16_t y2,
     }
 }
 
+/* Circle outline (midpoint algorithm) */
 void oled_draw_circle(int16_t cx, int16_t cy, int16_t r, uint8_t color)
 {
     int16_t x = 0;
@@ -223,14 +271,14 @@ void oled_draw_circle(int16_t cx, int16_t cy, int16_t r, uint8_t color)
 
     while (x <= y)
     {
-        oled_draw_pixel((uint16_t)(cx + x), (uint16_t)(cy + y), color);
-        oled_draw_pixel((uint16_t)(cx - x), (uint16_t)(cy + y), color);
-        oled_draw_pixel((uint16_t)(cx + x), (uint16_t)(cy - y), color);
-        oled_draw_pixel((uint16_t)(cx - x), (uint16_t)(cy - y), color);
-        oled_draw_pixel((uint16_t)(cx + y), (uint16_t)(cy + x), color);
-        oled_draw_pixel((uint16_t)(cx - y), (uint16_t)(cy + x), color);
-        oled_draw_pixel((uint16_t)(cx + y), (uint16_t)(cy - x), color);
-        oled_draw_pixel((uint16_t)(cx - y), (uint16_t)(cy - x), color);
+        oled_DrawPixel((uint8_t)(cx + x), (uint8_t)(cy + y), (OLED_COLOR)color);
+        oled_DrawPixel((uint8_t)(cx - x), (uint8_t)(cy + y), (OLED_COLOR)color);
+        oled_DrawPixel((uint8_t)(cx + x), (uint8_t)(cy - y), (OLED_COLOR)color);
+        oled_DrawPixel((uint8_t)(cx - x), (uint8_t)(cy - y), (OLED_COLOR)color);
+        oled_DrawPixel((uint8_t)(cx + y), (uint8_t)(cy + x), (OLED_COLOR)color);
+        oled_DrawPixel((uint8_t)(cx - y), (uint8_t)(cy + x), (OLED_COLOR)color);
+        oled_DrawPixel((uint8_t)(cx + y), (uint8_t)(cy - x), (OLED_COLOR)color);
+        oled_DrawPixel((uint8_t)(cx - y), (uint8_t)(cy - x), (OLED_COLOR)color);
         if (d < 0)
         {
             d += (int16_t)(2 * x + 3);
@@ -244,59 +292,48 @@ void oled_draw_circle(int16_t cx, int16_t cy, int16_t r, uint8_t color)
     }
 }
 
-char oled_draw_char(uint16_t x, uint16_t y, char ch, uint8_t color)
-{
-    uint16_t row;
-    uint16_t col;
-    uint8_t bit;
-
-    if ((ch < (char)FONT7X10_FIRST) || (ch >= (char)(FONT7X10_FIRST + FONT7X10_COUNT)))
-    {
-        return 0;
-    }
-    if (((x + FONT7X10_WIDTH) > OLED_WIDTH) || ((y + FONT7X10_HEIGHT) > OLED_HEIGHT))
-    {
-        return 0;
-    }
-
-    for (row = 0u; row < FONT7X10_HEIGHT; row++)
-    {
-        uint16_t bits = Font7x10[(uint16_t)(ch - (char)FONT7X10_FIRST) * FONT7X10_HEIGHT + row];
-        for (col = 0u; col < FONT7X10_WIDTH; col++)
-        {
-            bit = (uint8_t)((bits << col) & 0x8000u);
-            oled_draw_pixel((uint16_t)(x + col), (uint16_t)(y + row),
-                            (bit != 0u) ? color : (uint8_t)!color);
-        }
-    }
-    return ch;
-}
-
+/*
+ * Renders a string glyph by glyph straight into the frame buffer through
+ * oled_DrawPixel - the same proven path as the lines and the circle - so
+ * the text does not depend on the vendor SetCursor/WriteChar machinery.
+ * Glyphs come from the vendor font tables: each row is one uint16 word,
+ * bit 15 is the leftmost pixel column.
+ */
 uint16_t oled_draw_str(uint16_t x, uint16_t y, const char *str, uint8_t color)
 {
+    const FontDef *font = &Font_7x10;
     uint16_t drawn = 0u;
 
     while (*str != '\0')
     {
-        if (oled_draw_char(x, y, *str, color) == 0)
+        char ch = *str;
+
+        if (ch < 32 || (uint16_t)x + font->FontWidth > OLED_WIDTH ||
+            (uint16_t)y + font->FontHeight > OLED_HEIGHT)
         {
-            break; /* does not fit anymore */
+            break; /* not printable or does not fit anymore */
         }
-        x = (uint16_t)(x + FONT7X10_WIDTH);
+        {
+            uint16_t base = (uint16_t)(ch - 32) * (uint16_t)font->FontHeight;
+            uint8_t row;
+            uint8_t col;
+
+            for (row = 0u; row < font->FontHeight; row++)
+            {
+                uint16_t bits = font->data[base + row];
+
+                for (col = 0u; col < font->FontWidth; col++)
+                {
+                    oled_DrawPixel((uint8_t)(x + col), (uint8_t)(y + row),
+                                   ((bits << col) & 0x8000u)
+                                       ? (OLED_COLOR)color
+                                       : (OLED_COLOR)!color);
+                }
+            }
+        }
+        x = (uint16_t)(x + font->FontWidth);
         str++;
         drawn++;
     }
     return drawn;
-}
-
-/* ---------------- Flush ---------------------------------------------------------------- */
-
-void oled_flush(void)
-{
-    /* One transaction: control byte 0x40 ("data", Co=0) + 1024 bytes.
-     * The write pointer wraps automatically back to the start of the
-     * GDDRAM, so the window set during initialization is kept. */
-    (void)HAL_I2C_Mem_Write(&hi2c1, OLED_I2C_ADDR, 0x40u,
-                            I2C_MEMADD_SIZE_8BIT, g_frame, sizeof(g_frame),
-                            OLED_I2C_TIMEOUT_MS);
 }
