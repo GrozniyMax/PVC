@@ -1,0 +1,12 @@
+Debug/
+Release/
+build/
+.metadata/
+__pycache__/
+.venv/
+.DS_Store
+*.log
+*.o
+*.elf
+*.map
+*.pyc
