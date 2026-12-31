@@ -1,99 +1,105 @@
+/**
+  ******************************************************************************
+  * @file    lsm9ds1.c
+  * @brief   LSM9DS1 magnetometer driver over I2C1 (polling). See lsm9ds1.h.
+  ******************************************************************************
+  */
 #include "lsm9ds1.h"
+#include "i2c.h"
 
-#define LSM9DS1_WHO_AM_I_M       0x0FU
-#define LSM9DS1_WHO_AM_I_VALUE   0x3DU
-#define LSM9DS1_CTRL_REG1_M      0x20U
-#define LSM9DS1_CTRL_REG2_M      0x21U
-#define LSM9DS1_CTRL_REG3_M      0x22U
-#define LSM9DS1_CTRL_REG4_M      0x23U
-#define LSM9DS1_CTRL_REG5_M      0x24U
-#define LSM9DS1_STATUS_REG_M     0x27U
-#define LSM9DS1_OUT_X_L_M        0x28U
+/* Possible I2C addresses of the magnetometer (HAL 8-bit form, R/W = 0) */
+#define LSM9DS1_ADDR_A 0x3Cu   /* 7-bit 0x1E */
+#define LSM9DS1_ADDR_B 0x3Eu   /* 7-bit 0x1F */
 
-static I2C_HandleTypeDef *sensor_i2c;
-static uint8_t sensor_address;
+static uint8_t g_magnetometer_addr = 0u;
 
-static HAL_StatusTypeDef ReadRegister(uint8_t reg, uint8_t *value)
+/* Timeout of a single I2C transaction: a 2..7 byte access takes well
+ * under 0.2 ms at 400 kHz; 100 ms is a generous safety margin. */
+#define LSM9DS1_I2C_TIMEOUT_MS 100u
+
+/* Writes one register of the magnetometer. */
+static bool lsm9ds1_write_reg(uint8_t reg, uint8_t value)
 {
-    return HAL_I2C_Mem_Read(sensor_i2c, sensor_address, reg,
-                            I2C_MEMADD_SIZE_8BIT, value, 1U, 20U);
+    return HAL_I2C_Mem_Write(&hi2c1, g_magnetometer_addr, reg,
+                             I2C_MEMADD_SIZE_8BIT, &value, 1u,
+                             LSM9DS1_I2C_TIMEOUT_MS) == HAL_OK;
 }
 
-static HAL_StatusTypeDef WriteRegister(uint8_t reg, uint8_t value)
+/* Reads one register of the magnetometer. */
+static bool lsm9ds1_read_reg(uint8_t reg, uint8_t *value)
 {
-    return HAL_I2C_Mem_Write(sensor_i2c, sensor_address, reg,
-                             I2C_MEMADD_SIZE_8BIT, &value, 1U, 20U);
+    return HAL_I2C_Mem_Read(&hi2c1, g_magnetometer_addr, reg,
+                            I2C_MEMADD_SIZE_8BIT, value, 1u,
+                            LSM9DS1_I2C_TIMEOUT_MS) == HAL_OK;
 }
 
-HAL_StatusTypeDef LSM9DS1_Mag_Init(I2C_HandleTypeDef *hi2c)
+bool lsm9ds1_init(void)
 {
-    static const uint8_t addresses[] = {0x1CU << 1U, 0x1EU << 1U};
-    uint8_t who_am_i;
-    size_t i;
+    static const uint8_t addresses[2] = { LSM9DS1_ADDR_A, LSM9DS1_ADDR_B };
+    uint8_t i;
+    uint8_t who = 0u;
 
-    if (hi2c == NULL)
+    for (i = 0u; i < 2u; i++)
     {
-        return HAL_ERROR;
-    }
-    sensor_i2c = hi2c;
-    sensor_address = 0U;
-
-    for (i = 0U; i < (sizeof(addresses) / sizeof(addresses[0])); ++i)
-    {
-        sensor_address = addresses[i];
-        if ((ReadRegister(LSM9DS1_WHO_AM_I_M, &who_am_i) == HAL_OK) &&
-            (who_am_i == LSM9DS1_WHO_AM_I_VALUE))
+        g_magnetometer_addr = addresses[i];
+        if (lsm9ds1_read_reg(LSM9DS1_REG_WHO_AM_I_M, &who) &&
+            (who == LSM9DS1_WHO_AM_I_M_VALUE))
         {
             break;
         }
-        sensor_address = 0U;
+        g_magnetometer_addr = 0u;
     }
-    if (sensor_address == 0U)
+    if (g_magnetometer_addr == 0u)
     {
-        return HAL_ERROR;
+        return false;
     }
 
-    /* 20 Hz, ultra-high-performance XY, +/-4 gauss, continuous mode,
-       ultra-high-performance Z, block-data-update enabled. */
-    if ((WriteRegister(LSM9DS1_CTRL_REG1_M, 0x74U) != HAL_OK) ||
-        (WriteRegister(LSM9DS1_CTRL_REG2_M, 0x00U) != HAL_OK) ||
-        (WriteRegister(LSM9DS1_CTRL_REG3_M, 0x00U) != HAL_OK) ||
-        (WriteRegister(LSM9DS1_CTRL_REG4_M, 0x0CU) != HAL_OK) ||
-        (WriteRegister(LSM9DS1_CTRL_REG5_M, 0x40U) != HAL_OK))
+    if (!lsm9ds1_write_reg(LSM9DS1_REG_CTRL_REG1_M, 0xF4u) ||
+        !lsm9ds1_write_reg(LSM9DS1_REG_CTRL_REG2_M, 0x00u) ||
+        !lsm9ds1_write_reg(LSM9DS1_REG_CTRL_REG3_M, 0x00u) ||
+        !lsm9ds1_write_reg(LSM9DS1_REG_CTRL_REG4_M, 0x0Cu) ||
+        !lsm9ds1_write_reg(LSM9DS1_REG_CTRL_REG5_M, 0x00u))
     {
-        sensor_address = 0U;
-        return HAL_ERROR;
+        return false;
     }
-    HAL_Delay(20U);
-    return HAL_OK;
+    return true;
 }
 
-HAL_StatusTypeDef LSM9DS1_Mag_Read(LSM9DS1_MagRaw *sample)
+bool lsm9ds1_read_mgauss(int32_t *x_mg, int32_t *y_mg, int32_t *z_mg)
 {
-    uint8_t data[6];
+    uint8_t raw[6];
+    int16_t x;
+    int16_t y;
+    int16_t z;
 
-    if ((sample == NULL) || (sensor_i2c == NULL) || (sensor_address == 0U))
+    if (g_magnetometer_addr == 0u)
     {
-        return HAL_ERROR;
+        return false;
     }
-    /* Read the latest coherent sample on every scheduler tick. Waiting for
-       ZYXDA here is unsafe when sensor ODR and polling frequency are close:
-       clock drift can make every poll occur just before the flag is set.
-       BDU keeps all six bytes from the same conversion. Bit 7 enables
-       register-address auto-increment for the six-byte read. */
-    if (HAL_I2C_Mem_Read(sensor_i2c, sensor_address,
-                         LSM9DS1_OUT_X_L_M | 0x80U,
-                         I2C_MEMADD_SIZE_8BIT, data, sizeof(data), 20U) != HAL_OK)
+
+    /* Six consecutive output registers, little-endian: L first, then H */
+    if (HAL_I2C_Mem_Read(&hi2c1, g_magnetometer_addr, LSM9DS1_REG_OUT_X_L_M,
+                         I2C_MEMADD_SIZE_8BIT, raw, sizeof(raw),
+                         LSM9DS1_I2C_TIMEOUT_MS) != HAL_OK)
     {
-        return HAL_ERROR;
+        return false;
     }
-    sample->x = (int16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8U));
-    sample->y = (int16_t)((uint16_t)data[2] | ((uint16_t)data[3] << 8U));
-    sample->z = (int16_t)((uint16_t)data[4] | ((uint16_t)data[5] << 8U));
-    return HAL_OK;
+
+    x = (int16_t)((uint16_t)raw[0] | ((uint16_t)raw[1] << 8));
+    y = (int16_t)((uint16_t)raw[2] | ((uint16_t)raw[3] << 8));
+    z = (int16_t)((uint16_t)raw[4] | ((uint16_t)raw[5] << 8));
+
+    /* LSB -> milligauss: value * 0.14; intermediate math in int32 */
+    *x_mg = ((int32_t)x * LSM9DS1_SENS_MGAUSS_PER_LSB_NUM) /
+            LSM9DS1_SENS_MGAUSS_PER_LSB_DEN;
+    *y_mg = ((int32_t)y * LSM9DS1_SENS_MGAUSS_PER_LSB_NUM) /
+            LSM9DS1_SENS_MGAUSS_PER_LSB_DEN;
+    *z_mg = ((int32_t)z * LSM9DS1_SENS_MGAUSS_PER_LSB_NUM) /
+            LSM9DS1_SENS_MGAUSS_PER_LSB_DEN;
+    return true;
 }
 
-uint8_t LSM9DS1_Mag_Address(void)
+uint8_t lsm9ds1_get_address(void)
 {
-    return (uint8_t)(sensor_address >> 1U);
+    return g_magnetometer_addr;
 }

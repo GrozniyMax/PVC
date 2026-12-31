@@ -9,7 +9,9 @@
 [Описание проекта и запуск](project/README.md).
 В `project/Core/Src/` файл `main.c` управляет циклом измерений, `lsm9ds1.c` читает магнитометр, `oled.c` обновляет дисплей.
 
-Текстовые команды разбираются в main.c. Используйте client/compass_client.py из этой версии.
+[compass.c](project/Core/Src/compass.c) рассчитывает направление, [protocol.c](project/Core/Src/protocol.c) обрабатывает двоичные кадры. Для этой прошивки используйте [lab3_client.py](project/Client/lab3_client.py). Одноимённый по назначению compass_client.py из текстовой версии использует другой протокол.
+
+После установки pyserial запустите `python project/Client/lab3_client.py COM3`, заменив COM3 портом стенда. Поверните стенд в горизонтальной плоскости и сравните направление на дисплее с данными клиента. Текстовая реализация доступна по тегу `lab3-text`.
 
 ## Сборка
 
